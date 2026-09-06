@@ -11,6 +11,7 @@ PER_DEVICE_TRAIN_BATCH_SIZE=1
 PER_DEVICE_EVAL_BATCH_SIZE=1
 LEARNING_RATE=1e-4
 OUTPUT_DIR=""
+NUM_GPUS=""
 
 # Function to display help
 show_help() {
@@ -32,6 +33,8 @@ show_help() {
     echo "  --per_device_train_batch_size    Train batch size per device (default: $PER_DEVICE_TRAIN_BATCH_SIZE)"
     echo "  --per_device_eval_batch_size     Eval batch size per device (default: $PER_DEVICE_EVAL_BATCH_SIZE)"
     echo "  --learning_rate                  Learning rate (default: $LEARNING_RATE)"
+    echo "  --num_gpus                       Number of GPUs for distributed pretraining via torchrun"
+    echo "                                    (default: auto-detect all visible CUDA GPUs; use 1 to disable)"
     echo
     echo "Environment Variables:"
     echo "  PRETRAINING_DATA    Path to pretraining data (used if --pretraining_data not set)"
@@ -95,6 +98,10 @@ while [ $# -gt 0 ]; do
             LEARNING_RATE="$2"
             shift 2
             ;;
+        --num_gpus)
+            NUM_GPUS="$2"
+            shift 2
+            ;;
         -*)
             echo "Error: Unknown option: $1" >&2
             echo "Try '$SCRIPT_NAME --help' for more information." >&2
@@ -130,6 +137,14 @@ if [ -z "$OUTPUT_DIR" ]; then
     OUTPUT_DIR="$PRETRAINING_DATA/clmbr_model"
 fi
 
+# Auto-detect GPU count if not explicitly set
+if [ -z "$NUM_GPUS" ]; then
+    NUM_GPUS=$(python -c "import torch; print(torch.cuda.device_count())" 2>/dev/null)
+    if [ -z "$NUM_GPUS" ] || [ "$NUM_GPUS" -eq 0 ] 2>/dev/null; then
+        NUM_GPUS=1
+    fi
+fi
+
 echo "Using configuration:"
 echo "  PRETRAINING_DATA:              $PRETRAINING_DATA"
 echo "  OMOP_MEDS_READER:              $OMOP_MEDS_READER"
@@ -142,6 +157,7 @@ echo "  NUM_TRAIN_EPOCHS:              $NUM_TRAIN_EPOCHS"
 echo "  PER_DEVICE_TRAIN_BATCH_SIZE:   $PER_DEVICE_TRAIN_BATCH_SIZE"
 echo "  PER_DEVICE_EVAL_BATCH_SIZE:    $PER_DEVICE_EVAL_BATCH_SIZE"
 echo "  LEARNING_RATE:                 $LEARNING_RATE"
+echo "  NUM_GPUS:                      $NUM_GPUS"
 echo
 
 # Derived paths for incremental checks
@@ -189,8 +205,8 @@ echo
 if [ -f "$MODEL_CONFIG_PATH" ]; then
     echo "Step 2: Skipping pretraining (model already exists at $OUTPUT_DIR)."
 else
-    echo "Step 2: Pretraining CLMBR model..."
-    python -u src/femr/omop_meds_tutorial/pretrain_clmbr.py \
+    echo "Step 2: Pretraining CLMBR model on $NUM_GPUS GPU(s)..."
+    torchrun --nproc_per_node="$NUM_GPUS" src/femr/omop_meds_tutorial/pretrain_clmbr.py \
         --pretraining_data "$PRETRAINING_DATA" \
         --meds_reader "$OMOP_MEDS_READER" \
         --n_layers "$N_LAYERS" \
@@ -205,7 +221,8 @@ else
         --adam_beta2 0.95 \
         --report_to tensorboard \
         --warmup_steps 500 \
-        --logging_strategy epoch \
+        --logging_strategy steps \
+        --logging_steps 10 \
         --save_strategy epoch \
         --eval_strategy epoch \
         --dataloader_num_workers 12 \
