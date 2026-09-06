@@ -12,6 +12,7 @@ PER_DEVICE_EVAL_BATCH_SIZE=1
 LEARNING_RATE=1e-4
 OUTPUT_DIR=""
 NUM_GPUS=""
+CHECKPOINT_DIR=""
 
 # Function to display help
 show_help() {
@@ -35,6 +36,8 @@ show_help() {
     echo "  --learning_rate                  Learning rate (default: $LEARNING_RATE)"
     echo "  --num_gpus                       Number of GPUs for distributed pretraining via torchrun"
     echo "                                    (default: auto-detect all visible CUDA GPUs; use 1 to disable)"
+    echo "  --checkpoint_dir                 Resume pretraining from this checkpoint directory"
+    echo "                                    (e.g. \$OUTPUT_DIR/checkpoint-1234)"
     echo
     echo "Environment Variables:"
     echo "  PRETRAINING_DATA    Path to pretraining data (used if --pretraining_data not set)"
@@ -102,6 +105,10 @@ while [ $# -gt 0 ]; do
             NUM_GPUS="$2"
             shift 2
             ;;
+        --checkpoint_dir)
+            CHECKPOINT_DIR="$2"
+            shift 2
+            ;;
         -*)
             echo "Error: Unknown option: $1" >&2
             echo "Try '$SCRIPT_NAME --help' for more information." >&2
@@ -145,6 +152,16 @@ if [ -z "$NUM_GPUS" ]; then
     fi
 fi
 
+# Auto-detect the most recent checkpoint to resume from if not explicitly set
+if [ -z "$CHECKPOINT_DIR" ] && [ -d "$OUTPUT_DIR" ]; then
+    LATEST_CHECKPOINT=$(find "$OUTPUT_DIR" -maxdepth 1 -type d -name 'checkpoint-*' 2>/dev/null | sed 's/.*checkpoint-//' | sort -n | tail -1)
+    if [ -n "$LATEST_CHECKPOINT" ]; then
+        CHECKPOINT_DIR="$OUTPUT_DIR/checkpoint-$LATEST_CHECKPOINT"
+        echo "Found existing checkpoint, will resume from: $CHECKPOINT_DIR"
+        echo
+    fi
+fi
+
 echo "Using configuration:"
 echo "  PRETRAINING_DATA:              $PRETRAINING_DATA"
 echo "  OMOP_MEDS_READER:              $OMOP_MEDS_READER"
@@ -158,6 +175,7 @@ echo "  PER_DEVICE_TRAIN_BATCH_SIZE:   $PER_DEVICE_TRAIN_BATCH_SIZE"
 echo "  PER_DEVICE_EVAL_BATCH_SIZE:    $PER_DEVICE_EVAL_BATCH_SIZE"
 echo "  LEARNING_RATE:                 $LEARNING_RATE"
 echo "  NUM_GPUS:                      $NUM_GPUS"
+echo "  CHECKPOINT_DIR:                ${CHECKPOINT_DIR:-<none, training from scratch>}"
 echo
 
 # Derived paths for incremental checks
@@ -205,10 +223,19 @@ echo
 if [ -f "$MODEL_CONFIG_PATH" ]; then
     echo "Step 2: Skipping pretraining (model already exists at $OUTPUT_DIR)."
 else
-    echo "Step 2: Pretraining CLMBR model on $NUM_GPUS GPU(s)..."
+    if [ -n "$CHECKPOINT_DIR" ]; then
+        echo "Step 2: Resuming CLMBR pretraining from $CHECKPOINT_DIR on $NUM_GPUS GPU(s)..."
+    else
+        echo "Step 2: Pretraining CLMBR model on $NUM_GPUS GPU(s)..."
+    fi
+    CHECKPOINT_ARG=""
+    if [ -n "$CHECKPOINT_DIR" ]; then
+        CHECKPOINT_ARG="--checkpoint_dir $CHECKPOINT_DIR"
+    fi
     torchrun --nproc_per_node="$NUM_GPUS" src/femr/omop_meds_tutorial/pretrain_clmbr.py \
         --pretraining_data "$PRETRAINING_DATA" \
         --meds_reader "$OMOP_MEDS_READER" \
+        $CHECKPOINT_ARG \
         --n_layers "$N_LAYERS" \
         --output_dir "$OUTPUT_DIR" \
         --num_train_epochs "$NUM_TRAIN_EPOCHS" \
