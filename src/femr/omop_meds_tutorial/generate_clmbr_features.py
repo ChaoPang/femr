@@ -52,6 +52,30 @@ def read_recursive_parquet(root_dir):
     return df
 
 
+def drop_invalid_label_rows(labels: pd.DataFrame, label_name: str) -> pd.DataFrame:
+    """Drop rows with a missing subject_id before they reach meds_reader.
+
+    A NaN subject_id (e.g. from an upstream join that didn't match every
+    cohort row) crashes every spawned worker process with an opaque
+    "cannot convert float NaN to integer" error inside meds_reader's
+    multiprocessing map, instead of failing fast with a clear message.
+    """
+    invalid_mask = labels["subject_id"].isna()
+    num_invalid = int(invalid_mask.sum())
+    if num_invalid > 0:
+        print(
+            f"WARNING: dropping {num_invalid} / {len(labels)} rows in cohort "
+            f"'{label_name}' with a missing subject_id before featurization."
+        )
+        labels = labels[~invalid_mask]
+    if len(labels) == 0:
+        raise ValueError(
+            f"Cohort '{label_name}' has no rows with a valid subject_id. "
+            "Check the upstream cohort-generation join."
+        )
+    return labels
+
+
 def get_clmbr_features_name(label_name: str, observation_window: Optional[int] = None) -> str:
     if observation_window:
         return label_name + '_clmbr_' + str(observation_window)
@@ -103,6 +127,7 @@ def main():
             labels = pd.read_parquet(
                 pretraining_data / "labels" / (label_name + '.parquet')
             )
+            labels = drop_invalid_label_rows(labels, label_name)
             typed_labels = [
                 meds.Label(
                     subject_id=label["subject_id"],
