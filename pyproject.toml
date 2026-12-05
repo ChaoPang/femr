@@ -31,9 +31,6 @@ dependencies = [
 requires-python=">3.9"
 #dynamic = ["version"]
 
-[tool.setuptools_scm]
-version_file = "src/femr/_version.py"
-
 [project.scripts]
 
 femr_stanford_omop_fixer = "femr.post_etl_pipelines.stanford:femr_stanford_omop_fixer_program"
