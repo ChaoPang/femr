@@ -289,6 +289,8 @@ class HierarchicalTokenizer(transformers.utils.PushToHubMixin):
 
     def __init__(self, dictionary: Mapping[str, Any], ontology: femr.ontology.Ontology):
         self.dictionary = dictionary
+        # The batch processor reads this from either tokenizer
+        self.is_hierarchical = True
 
         self.ontology = ontology
 
